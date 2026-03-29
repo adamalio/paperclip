@@ -720,7 +720,7 @@ What it validates:
 - invite creation for agent-only join
 - agent join request using `adapterType=openclaw_gateway`
 - board approval + one-time API key claim semantics
-- callback delivery on wakeup to a dockerized OpenClaw-style webhook receiver
+- wakeup/completion flow against the dockerized OpenClaw smoke receiver
 
 Required permissions:
 

@@ -13,10 +13,10 @@ pnpm smoke:openclaw-join
 The harness automates:
 
 - invite creation (`allowedJoinTypes=agent`)
-- OpenClaw agent join request (`adapterType=openclaw`)
+- OpenClaw agent join request (`adapterType=openclaw_gateway`)
 - board approval
 - one-time API key claim (including invalid/replay claim checks)
-- wakeup callback delivery to a dockerized OpenClaw-style webhook receiver
+- wakeup/completion flow against the dockerized OpenClaw smoke receiver
 
 By default, this uses a preconfigured Docker receiver image (`docker/openclaw-smoke`) so the run is deterministic and requires no manual OpenClaw config edits.
 
