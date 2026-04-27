@@ -1,4 +1,8 @@
 <p align="center">
+## Product requirements
+
+- [`docs/PRD.md`](docs/PRD.md)
+
   <img src="doc/assets/header.png" alt="Paperclip — runs your business" width="720" />
 </p>
 
