@@ -114,6 +114,22 @@ api_request() {
   rm -f "$tmp"
 }
 
+redact_diagnostic_file() {
+  local file="$1"
+  [[ -f "$file" ]] || return 0
+  node - "$file" <<'NODE'
+const fs = require("node:fs");
+const file = process.argv[2];
+let text = fs.readFileSync(file, "utf8");
+text = text
+  .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, "***REDACTED_PRIVATE_KEY***")
+  .replace(/(["']?(?:api[-_]?key|access[-_]?token|auth(?:_?token)?|authorization|bearer|secret|passwd|password|credential|jwt|private[-_]?key|cookie|connectionstring|x-openclaw-token)["']?\s*[:=]\s*)(["']?)([^"'\s,}]+)/gi, (_match, prefix, quote) => `${prefix}${quote}***REDACTED***${quote}`)
+  .replace(/\bpcp_[A-Za-z0-9]+\b/g, "pcp_***REDACTED***")
+  .replace(/\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]{16,})?\b/g, "***REDACTED_JWT***");
+fs.writeFileSync(file, text);
+NODE
+}
+
 capture_run_diagnostics() {
   local run_id="$1"
   local label="${2:-run}"
@@ -124,6 +140,7 @@ capture_run_diagnostics() {
   api_request "GET" "/heartbeat-runs/${run_id}/events?limit=1000"
   if [[ "$RESPONSE_CODE" == "200" ]]; then
     printf "%s\n" "$RESPONSE_BODY" > "${OPENCLAW_DIAG_DIR}/${label}-${run_id}-events.json"
+    redact_diagnostic_file "${OPENCLAW_DIAG_DIR}/${label}-${run_id}-events.json"
   else
     warn "could not fetch events for run ${run_id} (HTTP ${RESPONSE_CODE})"
   fi
@@ -132,6 +149,8 @@ capture_run_diagnostics() {
   if [[ "$RESPONSE_CODE" == "200" ]]; then
     printf "%s\n" "$RESPONSE_BODY" > "${OPENCLAW_DIAG_DIR}/${label}-${run_id}-log.json"
     jq -r '.content // ""' <<<"$RESPONSE_BODY" > "${OPENCLAW_DIAG_DIR}/${label}-${run_id}-log.txt" 2>/dev/null || true
+    redact_diagnostic_file "${OPENCLAW_DIAG_DIR}/${label}-${run_id}-log.json"
+    redact_diagnostic_file "${OPENCLAW_DIAG_DIR}/${label}-${run_id}-log.txt"
   else
     warn "could not fetch log for run ${run_id} (HTTP ${RESPONSE_CODE})"
   fi
@@ -146,11 +165,13 @@ capture_issue_diagnostics() {
   api_request "GET" "/issues/${issue_id}"
   if [[ "$RESPONSE_CODE" == "200" ]]; then
     printf "%s\n" "$RESPONSE_BODY" > "${OPENCLAW_DIAG_DIR}/${label}-${issue_id}.json"
+    redact_diagnostic_file "${OPENCLAW_DIAG_DIR}/${label}-${issue_id}.json"
   fi
 
   api_request "GET" "/issues/${issue_id}/comments"
   if [[ "$RESPONSE_CODE" == "200" ]]; then
     printf "%s\n" "$RESPONSE_BODY" > "${OPENCLAW_DIAG_DIR}/${label}-${issue_id}-comments.json"
+    redact_diagnostic_file "${OPENCLAW_DIAG_DIR}/${label}-${issue_id}-comments.json"
   fi
 }
 
@@ -163,6 +184,7 @@ capture_openclaw_container_logs() {
     return 0
   fi
   docker logs --tail=1200 "$container" > "${OPENCLAW_DIAG_DIR}/openclaw-container.log" 2>&1 || true
+  redact_diagnostic_file "${OPENCLAW_DIAG_DIR}/openclaw-container.log"
 }
 
 assert_status() {

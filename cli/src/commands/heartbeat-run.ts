@@ -8,6 +8,10 @@ const HEARTBEAT_SOURCES = ["timer", "assignment", "on_demand", "automation"] as 
 const HEARTBEAT_TRIGGERS = ["manual", "ping", "callback", "system"] as const;
 const TERMINAL_STATUSES = new Set<HeartbeatRunStatus>(["succeeded", "failed", "cancelled", "timed_out"]);
 const POLL_INTERVAL_MS = 200;
+const SENSITIVE_LOG_KEY = /(["']?(?:api[-_]?key|access[-_]?token|auth(?:_?token)?|authorization|bearer|secret|passwd|password|credential|jwt|private[-_]?key|cookie|connectionstring|x-openclaw-token)["']?\s*[:=]\s*)(["']?)([^"'\s,}]+)/gi;
+const PRIVATE_KEY_BLOCK = /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g;
+const PAPERCLIP_TOKEN = /\bpcp_[A-Za-z0-9]+\b/g;
+const JWT_LIKE_TOKEN = /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]{16,})?\b/g;
 
 type HeartbeatSource = (typeof HEARTBEAT_SOURCES)[number];
 type HeartbeatTrigger = (typeof HEARTBEAT_TRIGGERS)[number];
@@ -51,6 +55,14 @@ function asErrorText(value: unknown): string {
   } catch {
     return "";
   }
+}
+
+function redactLogText(text: string): string {
+  return text
+    .replace(PRIVATE_KEY_BLOCK, "***REDACTED_PRIVATE_KEY***")
+    .replace(SENSITIVE_LOG_KEY, (_match, prefix: string, quote: string) => `${prefix}${quote}***REDACTED***${quote}`)
+    .replace(PAPERCLIP_TOKEN, "pcp_***REDACTED***")
+    .replace(JWT_LIKE_TOKEN, "***REDACTED_JWT***");
 }
 
 type AdapterType = string;
@@ -108,9 +120,10 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
   let stdoutJsonBuffer = "";
 
   const printRawChunk = (stream: "stdout" | "stderr" | "system", chunk: string) => {
-    if (stream === "stdout") process.stdout.write(pc.green("[stdout] ") + chunk);
-    else if (stream === "stderr") process.stdout.write(pc.red("[stderr] ") + chunk);
-    else process.stdout.write(pc.yellow("[system] ") + chunk);
+    const safeChunk = redactLogText(chunk);
+    if (stream === "stdout") process.stdout.write(pc.green("[stdout] ") + safeChunk);
+    else if (stream === "stderr") process.stdout.write(pc.red("[stderr] ") + safeChunk);
+    else process.stdout.write(pc.yellow("[system] ") + safeChunk);
   };
 
   const printAdapterInvoke = (payload: Record<string, unknown>) => {
@@ -135,20 +148,20 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
     console.log(pc.cyan(`Adapter: ${adapterType}`));
     if (cwd) console.log(pc.cyan(`Working dir: ${cwd}`));
     if (command) {
-      const rendered = args.length > 0 ? `${command} ${args.join(" ")}` : command;
+      const rendered = redactLogText(args.length > 0 ? `${command} ${args.join(" ")}` : command);
       console.log(pc.cyan(`Command: ${rendered}`));
     }
     if (env) {
       console.log(pc.cyan("Env:"));
-      console.log(pc.gray(JSON.stringify(env, null, 2)));
+      console.log(pc.gray(redactLogText(JSON.stringify(env, null, 2))));
     }
     if (context) {
       console.log(pc.cyan("Context:"));
-      console.log(pc.gray(JSON.stringify(context, null, 2)));
+      console.log(pc.gray(redactLogText(JSON.stringify(context, null, 2))));
     }
     if (prompt) {
       console.log(pc.cyan("Prompt:"));
-      console.log(prompt);
+      console.log(redactLogText(prompt));
     }
   };
 
@@ -170,7 +183,7 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
     const lines = combined.split(/\r?\n/);
     stdoutJsonBuffer = lines.pop() ?? "";
     for (const line of lines) {
-      cliAdapter.formatStdoutEvent(line, debug);
+      cliAdapter.formatStdoutEvent(redactLogText(line), debug);
     }
   };
 
@@ -198,7 +211,7 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
         handleStreamChunk(stream, chunk);
       }
     } else if (typeof event.message === "string") {
-      console.log(pc.gray(`[event] ${eventType || "heartbeat.run.event"}: ${event.message}`));
+      console.log(pc.gray(`[event] ${eventType || "heartbeat.run.event"}: ${redactLogText(event.message)}`));
     }
 
     lastEventSeq = Math.max(lastEventSeq, event.seq ?? 0);
@@ -276,7 +289,7 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
 
   if (finalStatus) {
     if (!debug && stdoutJsonBuffer.trim()) {
-      cliAdapter.formatStdoutEvent(stdoutJsonBuffer, debug);
+      cliAdapter.formatStdoutEvent(redactLogText(stdoutJsonBuffer), debug);
       stdoutJsonBuffer = "";
     }
     const label = `Run ${activeRunId} completed with status ${finalStatus}`;
@@ -287,7 +300,7 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
 
     console.log(pc.red(label));
     if (finalError) {
-      console.log(pc.red(`Error: ${finalError}`));
+      console.log(pc.red(`Error: ${redactLogText(finalError)}`));
     }
     if (finalRun) {
       const resultObj = asRecord(finalRun.resultJson);
@@ -300,8 +313,8 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
           console.log(pc.red("Claude result details:"));
           if (subtype) console.log(pc.red(`  subtype: ${subtype}`));
           if (isError) console.log(pc.red("  is_error: true"));
-          if (errors.length > 0) console.log(pc.red(`  errors: ${errors.join(" | ")}`));
-          if (resultText) console.log(pc.red(`  result: ${resultText}`));
+          if (errors.length > 0) console.log(pc.red(`  errors: ${redactLogText(errors.join(" | "))}`));
+          if (resultText) console.log(pc.red(`  result: ${redactLogText(resultText)}`));
         }
       }
 
@@ -309,11 +322,11 @@ export async function heartbeatRun(opts: HeartbeatRunOptions): Promise<void> {
       const stdoutExcerpt = typeof finalRun.stdoutExcerpt === "string" ? finalRun.stdoutExcerpt.trim() : "";
       if (stderrExcerpt) {
         console.log(pc.red("stderr excerpt:"));
-        console.log(stderrExcerpt);
+        console.log(redactLogText(stderrExcerpt));
       }
       if (stdoutExcerpt && (debug || !stderrExcerpt)) {
         console.log(pc.gray("stdout excerpt:"));
-        console.log(stdoutExcerpt);
+        console.log(redactLogText(stdoutExcerpt));
       }
     }
     process.exitCode = 1;

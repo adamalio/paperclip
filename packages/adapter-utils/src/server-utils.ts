@@ -83,6 +83,10 @@ const DEFAULT_PAPERCLIP_INSTANCE_ID = "default";
 const PATH_SEGMENT_RE = /^[a-zA-Z0-9_-]+$/;
 const SENSITIVE_ENV_KEY = /(key|token|secret|password|passwd|authorization|cookie)/i;
 const REDACTED_LOG_VALUE = "***REDACTED***";
+const SENSITIVE_LOG_KEY = /(["']?(?:api[-_]?key|access[-_]?token|auth(?:_?token)?|authorization|bearer|secret|passwd|password|credential|jwt|private[-_]?key|cookie|connectionstring|x-openclaw-token)["']?\s*[:=]\s*)(["']?)([^"'\s,}]+)/gi;
+const PRIVATE_KEY_BLOCK = /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g;
+const PAPERCLIP_TOKEN = /\bpcp_[A-Za-z0-9]+\b/g;
+const JWT_LIKE_TOKEN = /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]{16,})?\b/g;
 const PAPERCLIP_SKILL_ROOT_RELATIVE_CANDIDATES = [
   "../../skills",
   "../../../../../skills",
@@ -128,6 +132,14 @@ export const DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE = [
   "- If blocked, mark the issue blocked and name the unblock owner and action.",
   "- Respect budget, pause/cancel, approval gates, and company boundaries.",
 ].join("\n");
+
+export function redactLogText(text: string): string {
+  return text
+    .replace(PRIVATE_KEY_BLOCK, "***REDACTED_PRIVATE_KEY***")
+    .replace(SENSITIVE_LOG_KEY, (_match, prefix: string, quote: string) => `${prefix}${quote}***REDACTED***${quote}`)
+    .replace(PAPERCLIP_TOKEN, "pcp_***REDACTED***")
+    .replace(JWT_LIKE_TOKEN, "***REDACTED_JWT***");
+}
 
 export interface PaperclipSkillEntry {
   key: string;
@@ -2265,7 +2277,7 @@ export async function runChildProcess(
           const readable = child.stdout;
           if (!readable) return;
           readable.pause();
-          const text = String(chunk);
+          const text = redactLogText(String(chunk));
           stdout = appendWithCap(stdout, text);
           maybeArmTerminalResultCleanup();
           logChain = logChain
@@ -2281,7 +2293,7 @@ export async function runChildProcess(
           const readable = child.stderr;
           if (!readable) return;
           readable.pause();
-          const text = String(chunk);
+          const text = redactLogText(String(chunk));
           stderr = appendWithCap(stderr, text);
           maybeArmTerminalResultCleanup();
           logChain = logChain
